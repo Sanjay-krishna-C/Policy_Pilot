@@ -17,12 +17,28 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 
   "http://127.0.0.1:8000";
 
+export function getAdminAuthHeaders(existingHeaders?: HeadersInit): Headers {
+  const headers = new Headers(existingHeaders || {});
+  if (typeof window !== "undefined") {
+    const token = localStorage.getItem("admin_session_token");
+    if (token) {
+      if (!headers.has("Authorization")) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+      if (!headers.has("X-Session-ID")) {
+        headers.set("X-Session-ID", token);
+      }
+    }
+  }
+  return headers;
+}
+
 export async function apiClient<T>(
   endpoint: string, 
   options: RequestInit = {}
 ): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
-  const headers = new Headers(options.headers || {});
+  const headers = getAdminAuthHeaders(options.headers);
   
   if (!headers.has("Content-Type") && options.body && typeof options.body === "string") {
     headers.set("Content-Type", "application/json");
@@ -60,15 +76,27 @@ export async function apiClient<T>(
 export const adminApi = {
   // Auth endpoints (using existing /auth)
   getMe: () => apiClient<AdminUser>("/auth/me"),
-  login: (credentials: { identifier: string; password?: string }) => 
-    apiClient<{ redirect: string }>("/auth/local/login", {
+  login: async (credentials: { identifier: string; password?: string }) => {
+    const res = await apiClient<{ redirect: string; session_token?: string; role?: string }>("/auth/local/login", {
       method: "POST",
       body: JSON.stringify(credentials)
-    }),
-  logout: () => 
-    apiClient<{ message: string }>("/auth/logout", {
-      method: "POST"
-    }),
+    });
+    if (typeof window !== "undefined" && res.session_token) {
+      localStorage.setItem("admin_session_token", res.session_token);
+    }
+    return res;
+  },
+  logout: async () => {
+    try {
+      return await apiClient<{ message: string }>("/auth/logout", {
+        method: "POST"
+      });
+    } finally {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("admin_session_token");
+      }
+    }
+  },
 
   // Admin Operational Endpoints - Employee Requests
   getEmployeeRequests: () => 
@@ -263,6 +291,7 @@ export const adminApi = {
     const res = await fetch(url, {
       method: "POST",
       body: formData,
+      headers: getAdminAuthHeaders(),
       credentials: "include"
     });
     if (!res.ok) {
@@ -295,6 +324,7 @@ export const adminApi = {
   downloadPolicyVersionFile: async (policyId: string, versionId: string, filename?: string) => {
     const url = `${API_BASE_URL}/api/admin/policies/${policyId}/versions/${versionId}/file`;
     const res = await fetch(url, {
+      headers: getAdminAuthHeaders(),
       credentials: "include"
     });
     if (!res.ok) {
@@ -321,6 +351,7 @@ export const adminApi = {
   viewPolicyVersionFileInTab: async (policyId: string, versionId: string) => {
     const url = `${API_BASE_URL}/api/admin/policies/${policyId}/versions/${versionId}/file`;
     const res = await fetch(url, {
+      headers: getAdminAuthHeaders(),
       credentials: "include"
     });
     if (!res.ok) {
